@@ -24,7 +24,7 @@ UI-06 implementó el espaciado de DataTables, los controles de búsqueda, el enc
 
 ## Estado y alcance
 
-Este documento reúne el análisis original de código, decisiones confirmadas y una especificación de adaptación. El análisis original no ejecutó las aplicaciones ni midió estilos computados; su evidencia visual directa fue la captura del sidebar aportada por el usuario. UI-06 a UI-15 implementan las decisiones vigentes enumeradas arriba y registran su verificación en `docs/ITERACIONES.md`; UI-15 extiende el panel compacto del piloto UI-14 a las otras tres fichas. El resto del plan de adaptación queda pendiente. No se auditó formalmente contraste, lector de pantalla ni interacción táctil.
+Este documento reúne el análisis original de código, decisiones confirmadas y una especificación de adaptación. El análisis original no ejecutó las aplicaciones ni midió estilos computados; su evidencia visual directa fue la captura del sidebar aportada por el usuario. UI-06 a UI-16 implementan las decisiones vigentes enumeradas arriba y registran su verificación en `docs/ITERACIONES.md`; UI-15 extiende el panel compacto del piloto UI-14 a las otras tres fichas. El resto del plan de adaptación queda pendiente. No se auditó formalmente contraste, lector de pantalla ni interacción táctil.
 
 Fuentes fijadas para evitar cambios silenciosos:
 - Punto Aparte, rama work, commit `9f359ac45a5caf38c2321b6e79b7ec989ff06cbc`.
@@ -172,7 +172,7 @@ El nombre aparece una sola vez como título principal. La información se encier
 
 Información de proyecto muestra fecha de creación en `DD/MM/AAAA` o «Sin fecha registrada», estado informativo y descripción o «Sin descripción». Es la primera pestaña y el destino de «Ver proyecto». La ruta anterior de Entregas sigue abriendo Entregas; Inventario conserva su ruta y tabla. Información de elemento muestra categorías, descripción, stock y las acciones Registrar entrada, Solicitar para un proyecto y Editar elemento; Historial de movimientos y Proyectos mantienen sus tablas y ajuste al hacerse visibles. Factura y proveedor presentan Información primero y mantienen sus datos y acciones previos distribuidos en las otras pestañas. No se agregan datos calculados.
 
-UI-12 probó solo en Información del elemento una variante compacta con Categorías y Stock juntos y el botón «Acciones». UI-14 la sustituyó en esa ficha por dos filas compactas de etiqueta a la izquierda y valor a la derecha, descripción debajo y ⋮ sin borde o fondo permanentes. UI-15 la usa como patrón compartido y añade separadores entre bloques por decisión posterior del usuario.
+UI-12 probó solo en Información del elemento una variante compacta con Categorías y Stock juntos y el botón «Acciones». UI-14 la sustituyó en esa ficha por dos filas compactas de etiqueta a la izquierda y valor a la derecha, descripción debajo y ⋮ sin borde o fondo permanentes. UI-15 la usa como patrón compartido y añade separadores entre bloques por decisión posterior del usuario. UI-16 agrega Compras al proyecto; sus pestañas envuelven en móvil para que la nueva sección permanezca visible.
 
 ### Patrones compartidos vigentes
 

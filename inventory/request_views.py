@@ -12,8 +12,9 @@ from projects.datatables import DataTableView
 from .availability import available_quantity
 from .forms import DeliveryForm
 from .models import StockRecord, StockRequest
-from .request_forms import ItemRequestForm, RequestActionForm, RequestEditForm, RequestForm, RequestReductionForm
+from .request_forms import ItemRequestForm, RequestActionForm, RequestEditForm, RequestForm, RequestReductionForm, RequestReserveForm
 from .request_services import create_request, deliver_request, edit_request, reduce_request, reserve_more
+from purchases.services import linked_pending_quantity
 from .views import ProjectMixin, add_service_error
 
 
@@ -35,7 +36,7 @@ class RequestListView(ProjectMixin, TemplateView):
 
 
 class RequestDataView(ProjectMixin, DataTableView):
-    order_columns = ('occurred_on', 'item__name', 'quantity', 'fulfilled_total', 'purchase_total', 'request_label', None)
+    order_columns = ('occurred_on', 'item__name', 'quantity', 'fulfilled_total', None, None, 'request_label', None)
     search_fields = ('item__name', 'observation', 'request_label')
     default_order = ('-occurred_on', '-pk')
 
@@ -43,8 +44,11 @@ class RequestDataView(ProjectMixin, DataTableView):
         return request_rows(self.project)
 
     def serialize_record(self, request):
+        ordered = linked_pending_quantity(request.pk)
+        request.to_buy_quantity = max(0, request.purchase_quantity - ordered)
         return {'date': request.occurred_on.isoformat(), 'item': request.item.name, 'quantity': str(request.quantity),
-                'delivered': str(request.delivered_quantity), 'purchase': str(request.purchase_quantity),
+                'delivered': str(request.delivered_quantity), 'purchase': str(request.to_buy_quantity),
+                'ordered': str(ordered),
                 'state': request.state_label, 'pending': request.pending_quantity > 0,
                 'item_url': request.item.get_absolute_url(),
                 'actions': render_to_string('inventory/request_row_actions.html', {'request_record': request})}
@@ -109,7 +113,9 @@ class RequestMixin(ProjectMixin):
 
     def get_context_data(self, **kwargs):
         request = self.get_request()
-        return super().get_context_data(request_record=request, available=available_quantity(request.item_id), **kwargs)
+        ordered = linked_pending_quantity(request.pk)
+        return super().get_context_data(request_record=request, available=available_quantity(request.item_id),
+            ordered=ordered, to_buy=max(0, request.purchase_quantity - ordered), **kwargs)
 
 
 class RequestDetailView(RequestMixin, TemplateView):
@@ -136,7 +142,7 @@ class RequestActionView(RequestMixin, FormView):
     action = 'reserve'
 
     def get_form_class(self):
-        return {'reserve': RequestActionForm, 'reduce': RequestReductionForm, 'deliver': DeliveryForm,
+        return {'reserve': RequestReserveForm, 'reduce': RequestReductionForm, 'deliver': DeliveryForm,
                 'edit': RequestEditForm}[self.action]
 
     def get_form_kwargs(self):
@@ -145,8 +151,11 @@ class RequestActionView(RequestMixin, FormView):
         if self.action == 'deliver':
             kwargs['operation'] = StockRecord.Operation.DELIVERY
             kwargs['initial'].update(quantity=request.reserved_quantity, occurred_on=timezone.localdate())
-        elif self.action in ('reduce', 'edit'):
+        elif self.action == 'reduce':
             kwargs['initial']['pending_quantity'] = request.pending_quantity
+        elif self.action == 'edit':
+            kwargs['initial']['total_quantity'] = (request.delivered_quantity if self.request.GET.get('cancel') == '1'
+                                                   else request.quantity - request.cancelled_quantity)
         return kwargs
 
     def get_context_data(self, **kwargs):

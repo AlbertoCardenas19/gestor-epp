@@ -5,9 +5,10 @@ from django.urls import reverse
 from catalog.forms import ItemCatalogForm
 from catalog.models import Item
 from projects.models import Project
+from inventory.models import StockRequest
 
 from .models import Invoice, ReferencePrice, Supplier
-from .services import HEADER
+from .services import HEADER, linked_pending_quantity
 
 
 class StyledForm:
@@ -61,7 +62,17 @@ class InvoiceLineForm(StyledForm, forms.Form):
 
 class AllocationForm(StyledForm, forms.Form):
     project = forms.ModelChoiceField(queryset=Project.objects.order_by('name', 'pk'), label='Proyecto')
+    stock_request = forms.ModelChoiceField(queryset=StockRequest.objects.select_related('project', 'item').order_by('-pk'),
+        label='Solicitud concreta', required=False)
     quantity = forms.IntegerField(label='Cantidad asignada', min_value=1, max_value=2**63 - 1)
+
+    def clean(self):
+        values = super().clean()
+        request = values.get('stock_request')
+        project = values.get('project')
+        if request and project and request.project_id != project.pk:
+            self.add_error('stock_request', 'La solicitud no pertenece al proyecto seleccionado.')
+        return values
 
 
 InvoiceLines = formset_factory(InvoiceLineForm, extra=0, can_delete=True)
@@ -89,28 +100,36 @@ class PaymentForm(StyledForm, ReceiptForm):
 
 
 class InvoiceLinesEditor:
-    def __init__(self, data=None, invoice=None):
+    def __init__(self, data=None, invoice=None, request=None):
         existing = list(invoice.lines.prefetch_related('allocations')) if invoice else []
-        self.formset = InvoiceLines(data, prefix='lines', initial=[
+        initial = [
             {'type': 'item' if line.item_id else 'service', 'item': line.item_id,
              'description': line.description, 'quantity': line.quantity, 'unit_price': line.unit_price}
             for line in existing
-        ])
+        ]
+        to_buy = max(0, request.purchase_quantity - linked_pending_quantity(request.pk)) if request else 0
+        if request and not existing and to_buy:
+            initial.append({'type': 'item', 'item': request.item_id, 'quantity': to_buy})
+        self.formset = InvoiceLines(data, prefix='lines', initial=initial)
         self.rows = [
-            self.build_row(form, data, existing[index] if index < len(existing) else None)
+            self.build_row(form, data, existing[index] if index < len(existing) else None,
+                           request if request and to_buy and index >= len(existing) else None)
             for index, form in enumerate(self.formset)
         ]
         self.empty_row = self.build_row(self.formset.empty_form)
 
     @staticmethod
-    def build_row(form, data=None, line=None):
+    def build_row(form, data=None, line=None, request=None):
         if data is None and line is None:
             form.initial.setdefault('type', 'item')
         if data is not None:
             form.empty_permitted = False
         allocations = Allocations(data, prefix=f'{form.prefix}-allocations', initial=[
-            {'project': row.project_id, 'quantity': row.quantity} for row in line.allocations.all()
-        ] if line else [])
+            {'project': row.project_id, 'stock_request': row.stock_request_id, 'quantity': row.quantity}
+            for row in line.allocations.all()
+        ] if line else ([{'project': request.project_id, 'stock_request': request.pk,
+                          'quantity': max(0, request.purchase_quantity - linked_pending_quantity(request.pk))}]
+                          if request else []))
         new_item = ItemCatalogForm(data, prefix=f'{form.prefix}-new')
         if data is not None and data.get(form.add_prefix('item')) and not new_item.has_changed():
             new_item = ItemCatalogForm(prefix=new_item.prefix)
@@ -151,7 +170,7 @@ class InvoiceLinesEditor:
             lines.append({'item': item if kind == 'item' else None, 'new_item': new_item if kind == 'item' else None,
                           'description': values.get('description', '').strip() if kind == 'service' else '',
                           'quantity': values['quantity'], 'unit_price': values['unit_price'],
-                          'allocations': [(entry['project'], entry['quantity']) for entry in allocations.cleaned_data
+                          'allocations': [(entry['project'], entry['quantity'], entry.get('stock_request')) for entry in allocations.cleaned_data
                                           if entry and not entry.get('DELETE')]})
         return lines if valid else None
 

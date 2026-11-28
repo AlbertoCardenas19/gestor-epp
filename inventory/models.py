@@ -160,7 +160,10 @@ class StockRequest(models.Model):
 
 class StockRequestEvent(models.Model):
     request = models.ForeignKey(StockRequest, on_delete=models.PROTECT, related_name='events')
-    action = models.CharField(max_length=16, choices=[('created', 'Solicitud registrada'), ('reserved', 'Reserva ampliada'), ('reduced', 'Pendiente reducido')])
+    action = models.CharField(max_length=24, choices=[('created', 'Solicitud registrada'),
+        ('reserved', 'Reserva ampliada'), ('reduced', 'Pendiente reducido'),
+        ('purchase_reserve', 'Compra recibida y reservada'),
+        ('purchase_release', 'Reserva de compra liberada'), ('edited', 'Cantidad solicitada editada')])
     before = models.JSONField(default=dict)
     after = models.JSONField(default=dict)
     payload = models.JSONField(default=dict)

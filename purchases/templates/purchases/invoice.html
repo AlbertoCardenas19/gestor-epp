@@ -33,7 +33,7 @@
       <tbody>{% for line in invoice.lines.all %}<tr>
         <td data-label="Descripción o elemento">{% if line.item_id %}<a href="{{ line.item.get_absolute_url }}">{{ line.item }}</a>{% else %}{{ line.description }}{% endif %}</td>
         <td data-label="Cantidad">{{ line.quantity }}</td><td data-label="Precio unitario neto (CLP)">{{ line.unit_price }}</td><td data-label="Total neto (CLP)">{{ line.net_total }}</td>
-        <td data-label="Distribución por proyecto"{% if not line.item_id %} class="service-distribution"{% endif %}>{% if line.item_id %}{% for allocation in line.allocations.all %}<div>{{ allocation.project }} · {{ allocation.quantity }}</div>{% endfor %}
+        <td data-label="Distribución por proyecto"{% if not line.item_id %} class="service-distribution"{% endif %}>{% if line.item_id %}{% for allocation in line.allocations.all %}<div>{{ allocation.project }} · {{ allocation.quantity }}{% if allocation.stock_request_id %} · solicitud {{ allocation.stock_request_id }}{% else %} · sin solicitud vinculada{% endif %}</div>{% endfor %}
           {% if line.unassigned %}<div>Sin asignar · {{ line.unassigned }}</div>{% endif %}{% endif %}</td>
       </tr>{% empty %}<tr><td colspan="5">Aún no hay líneas.</td></tr>{% endfor %}</tbody>
     </table>

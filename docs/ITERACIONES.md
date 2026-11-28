@@ -2,17 +2,29 @@
 
 ## Estado actual
 
-UI-01 a UI-15 implementadas. UI-15 se entrega en `origin/main` con esta actualización. El patrón compacto de Información se aplica a elemento, proyecto, proveedor y factura por decisión de esta iteración. Firefox en Ubuntu sigue pendiente de comprobación.
+UI-01 a UI-15 publicadas. UI-16 conecta las compras a solicitudes concretas y la recepción reserva las cantidades vinculadas. Firefox en Ubuntu sigue pendiente de comprobación.
 
 ## Pendientes
 
 - Decisiones funcionales abiertas de [docs/04-pendientes.md](04-pendientes.md), en particular la conciliación de facturas históricas discordantes, tratamientos de compra fuera de la base gravada definida, aprobación de compras, devoluciones y reposiciones.
-- Revisar integralmente el flujo de compras en una iteración posterior, sin rediseñarlo en UI-15.
+- Revisar en Firefox Ubuntu la navegación de compra vinculada y la pestaña Compras con los datos locales.
 - Confirmar en la PC del usuario el recorrido visual y funcional con sus datos locales tras actualizar desde `origin/main`.
 
 ## Próximo paso
 
-Tras publicar UI-15, actualizar la copia Ubuntu desde `origin/main` y revisar en Firefox las cuatro fichas, las solicitudes por fila y las pestañas nuevas con datos locales. Si aún falta la migración de facturas UI-13, aplicarla tras una copia de seguridad.
+Tras publicar UI-16, actualizar la copia Ubuntu desde `origin/main`, aplicar las migraciones y revisar en Firefox el recorrido solicitud → factura → recepción → entrega con datos locales. Conservar una copia de seguridad antes de migrar.
+
+## UI-16 · 28 de noviembre de 2026
+
+**Flujo vigente.** Cada distribución de una línea de factura puede identificar una solicitud y sus unidades; las distribuciones históricas conservan su proyecto sin vínculo inventado. Desde la fila de la solicitud se puede iniciar una factura con el contexto de proyecto, elemento y cantidad que aún falta comprar. La cabecera y Detalles de compra siguen siendo etapas distintas. Una factura admite varias solicitudes y unidades libres. Se muestra por separado «Falta comprar» y «Comprado por recibir». Guardar líneas nunca recibe; «Guardar y confirmar recepción» usa la misma transacción y validaciones que la recepción explícita.
+
+**Stock y correcciones.** Pagar no altera stock. Recibir ingresa una vez al stock general y reserva las cantidades vinculadas, sin registrar entregas. La recepción repetida no duplica movimientos. La anulación o corrección libera reservas vinculadas solo cuando no deja entregas sin respaldo; si hay conflicto exige corregirlo antes. Las compras históricas sin solicitud no se reservan retroactivamente. Editar solicitud usa el total solicitado, permite aumentos y reducciones con motivo, aparta stock libre al aumentar y bloquea reducciones incompatibles con compras vinculadas. El menú de la fila mantiene entrega, edición, cancelación del pendiente e historial, y explica cuándo la entrega carece de unidades reservadas.
+
+**Consulta.** La nueva pestaña Compras del proyecto muestra por distribución factura, proveedor, elemento, cantidad, precio neto histórico, importe de esa cantidad y estados de pago y recepción. Una factura compartida no se atribuye completa a cada proyecto.
+
+**Migraciones.** `purchases/0003` añade solicitud opcional y cantidad reservada a distribuciones sin rellenar vínculos antiguos; `inventory/0006` amplía los nombres de eventos. Aplicar `manage.py migrate` antes de probar.
+
+**Verificación.** Pasaron 208 pruebas Django y 19 pruebas Chromium con PostgreSQL 17. Las pruebas cubren 4 cascos disponibles y solicitud de 10, factura de 6 vinculada, pago separado, recepción idempotente y entrega real; también recepciones simultáneas, varias solicitudes, cantidades sin asignar, edición del total, conflictos con compras, corrección y anulación de facturas, datos históricos, importes por proyecto y el botón combinado de guardar y recibir. Chromium recorrió desde la ficha del elemento hasta Registrar compra, abrió Detalles de compra con datos precargados, guardó y confirmó recepción, y mostró la compra vinculada con su importe y estados en el detalle responsive a 390px. La pestaña Compras se hizo visible en móvil al permitir que las pestañas del proyecto envuelvan. Capturas: [iniciar compra](capturas/ui16-registrar-compra-1440.png), [detalles a 390px](capturas/ui16-detalles-compra-390.png), [compras del proyecto](capturas/ui16-compras-proyecto-390.png), [factura vinculada](capturas/ui16-compras-vinculadas-390.png) y [detalle móvil expandido](capturas/ui16-compras-detalle-390.png). Pasaron `manage.py check`, `makemigrations --check --dry-run` y `git diff --check`; las dos migraciones nuevas se aplicaron a la base de desarrollo local. Una pasada Chromium falló por la carrera ya conocida en la intercepción del indicador de carga; esa prueba pasó aislada y la siguiente suite completa pasó. Firefox no está instalado aquí y queda pendiente la revisión en Ubuntu.
 
 ## UI-15 · 28 de noviembre de 2026
 

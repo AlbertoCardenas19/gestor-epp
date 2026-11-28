@@ -27,6 +27,11 @@ class RequestActionForm(InlineErrorsMixin, forms.Form):
     submission_key = forms.UUIDField(initial=uuid.uuid4, widget=forms.HiddenInput)
 
 
+class RequestReserveForm(RequestActionForm):
+    reserve_quantity = forms.IntegerField(label='Unidades a reservar', min_value=1, max_value=9223372036854775807,
+                                          required=False)
+
+
 class RequestReductionForm(RequestActionForm):
     pending_quantity = forms.IntegerField(label='Cantidad pendiente que conservar', min_value=0, max_value=9223372036854775807,
         help_text='Indica cero para cancelar todo lo pendiente. Las entregas realizadas se conservan.',
@@ -36,11 +41,7 @@ class RequestReductionForm(RequestActionForm):
 
 
 class RequestEditForm(RequestActionForm):
-    pending_quantity = forms.IntegerField(label='Cantidad pendiente que conservar', min_value=0, max_value=9223372036854775807,
-        widget=forms.NumberInput(attrs={'class': 'form-control', 'min': 0, 'step': 1}))
-    reserve_quantity = forms.IntegerField(label='Unidades de stock disponible que reservarás para esta solicitud',
-        min_value=0, max_value=9223372036854775807, initial=0,
-        help_text='Indica cero si solo quieres reducir el pendiente.',
+    total_quantity = forms.IntegerField(label='Cantidad total solicitada', min_value=0, max_value=9223372036854775807,
         widget=forms.NumberInput(attrs={'class': 'form-control', 'min': 0, 'step': 1}))
     reason = forms.CharField(label='Motivo de la reducción o cancelación', required=False,
         widget=forms.Textarea(attrs={'class': 'form-control', 'rows': 3}))

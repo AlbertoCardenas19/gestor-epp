@@ -95,13 +95,17 @@ class InvoiceLine(models.Model):
 class Allocation(models.Model):
     line = models.ForeignKey(InvoiceLine, related_name='allocations', on_delete=models.CASCADE)
     project = models.ForeignKey('projects.Project', on_delete=models.PROTECT)
+    stock_request = models.ForeignKey('inventory.StockRequest', related_name='purchase_allocations',
+                                      on_delete=models.PROTECT, null=True, blank=True)
     quantity = models.PositiveBigIntegerField(validators=[MinValueValidator(1)])
+    reserved_quantity = models.PositiveBigIntegerField(default=0)
 
     class Meta:
         ordering = ['pk']
         constraints = [
-            models.UniqueConstraint(fields=['line', 'project'], name='purchase_unique_line_project'),
             models.CheckConstraint(condition=models.Q(quantity__gt=0), name='purchase_positive_allocation'),
+            models.CheckConstraint(condition=models.Q(reserved_quantity__lte=models.F('quantity')),
+                                   name='purchase_reservation_within_allocation'),
         ]
 
 

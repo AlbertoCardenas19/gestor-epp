@@ -1,5 +1,6 @@
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.db.models import Case, Exists, OuterRef, Q, Value, When
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
@@ -10,12 +11,14 @@ from django.views.decorators.http import require_http_methods
 from django.views.generic import CreateView, DetailView, TemplateView, UpdateView
 
 from catalog.models import Item
+from inventory.models import StockRequest
 from projects.datatables import DataTableView
 
 from .forms import (CancellationForm, InvoiceForm, InvoiceLinesEditor, PaymentForm, ReceiptForm,
                     ReferencePriceForm, SupplierForm, selector)
 from .models import Invoice, ReferencePrice, Supplier
-from .services import cancel_invoice, mark_paid, receive_invoice, record_reference_price, save_invoice, save_invoice_lines
+from .services import (cancel_invoice, linked_pending_quantity, mark_paid, receive_invoice,
+                       record_reference_price, save_invoice, save_invoice_lines)
 
 
 class SupplierList(TemplateView):
@@ -175,6 +178,7 @@ def invoice_edit(request, pk=None):
         return redirect(invoice)
     data = request.POST if request.method == 'POST' else None
     form = InvoiceForm(data, instance=invoice)
+    request_record = get_object_or_404(StockRequest, pk=request.GET['request']) if request.GET.get('request', '').isdigit() else None
     editor = InvoiceLinesEditor(data, invoice) if invoice else None
     if data is not None:
         header_valid = form.is_valid()
@@ -186,9 +190,11 @@ def invoice_edit(request, pk=None):
             except ValidationError as error:
                 form.add_error(None, ValidationError(error.messages))
             else:
+                if request_record and invoice is None:
+                    return redirect(reverse('purchases:lines', args=[saved.pk]) + f'?request={request_record.pk}')
                 return redirect(saved)
     return render(request, 'purchases/invoice_form.html', {
-        'invoice': invoice, 'form': form, 'editor': editor,
+        'invoice': invoice, 'form': form, 'editor': editor, 'request_record': request_record,
         'supplier_picker': selector('supplier', form['supplier'], invoice.supplier_id if invoice else None),
     })
 
@@ -199,19 +205,23 @@ def invoice_lines(request, pk):
     if invoice.cancelled_at or invoice.received_at:
         return redirect(invoice)
     data = request.POST if request.method == 'POST' else None
-    editor = InvoiceLinesEditor(data, invoice)
+    request_record = get_object_or_404(StockRequest, pk=request.GET['request']) if request.GET.get('request', '').isdigit() else None
+    editor = InvoiceLinesEditor(data, invoice, request_record)
     errors = []
     if data is not None:
         lines = editor.clean()
         if lines is not None:
             try:
-                save_invoice_lines(pk, lines, int(data.get('revision', '-1')))
+                with transaction.atomic():
+                    saved = save_invoice_lines(pk, lines, int(data.get('revision', '-1')))
+                    if data.get('submit_action') == 'receive':
+                        receive_invoice(pk, saved.revision)
             except (ValidationError, ValueError) as error:
                 errors = error.messages if isinstance(error, ValidationError) else ['Revisión inválida.']
             else:
                 return redirect(invoice)
     return render(request, 'purchases/invoice_lines.html', {
-        'invoice': invoice, 'editor': editor, 'errors': errors,
+        'invoice': invoice, 'editor': editor, 'errors': errors, 'request_record': request_record,
     })
 
 

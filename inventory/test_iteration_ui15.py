@@ -61,8 +61,8 @@ class UnifiedNavigationTests(TestCase):
         receive_common_stock(self.item, self.payload(3, occurred_on=date(2026, 11, 27)))
         request.refresh_from_db()
         self.assertEqual(request.purchase_quantity, 5)
-        edit = reverse('requests:edit', args=[self.project.pk, request.pk]) + '?modal=1'
-        response = self.client.post(edit, self.payload(0, pending_quantity=5, reserve_quantity=3))
+        edit = reverse('requests:reserve', args=[self.project.pk, request.pk]) + '?modal=1'
+        response = self.client.post(edit, self.payload(0, reserve_quantity=3))
         self.assertEqual(response.json(), {'ok': True})
         request.refresh_from_db()
         self.assertEqual((request.purchase_quantity, request.reserved_quantity), (2, 3))
@@ -79,13 +79,13 @@ class UnifiedNavigationTests(TestCase):
     def test_edit_replay_is_idempotent_and_rejects_changed_payload(self):
         request = create_request(self.project, self.item, self.payload(5))
         receive_common_stock(self.item, self.payload(3, occurred_on=date(2026, 11, 27)))
-        url = reverse('requests:edit', args=[self.project.pk, request.pk]) + '?modal=1'
-        payload = self.payload(0, pending_quantity=5, reserve_quantity=3)
+        url = reverse('requests:reserve', args=[self.project.pk, request.pk]) + '?modal=1'
+        payload = self.payload(0, reserve_quantity=3)
         for _ in range(2):
             self.assertEqual(self.client.post(url, payload).json(), {'ok': True})
         request.refresh_from_db()
         self.assertEqual(request.allocated_quantity, 3)
-        response = self.client.post(url, {**payload, 'pending_quantity': 4, 'reason': 'Cambio'})
+        response = self.client.post(url, {**payload, 'reserve_quantity': 2})
         self.assertContains(response, 'Este formulario ya se utilizó')
         request.refresh_from_db()
         self.assertEqual(request.cancelled_quantity, 0)
@@ -94,13 +94,13 @@ class UnifiedNavigationTests(TestCase):
         first = create_request(self.project, self.item, self.payload(5))
         second = create_request(self.other, self.item, self.payload(5))
         receive_common_stock(self.item, self.payload(4, occurred_on=date(2026, 11, 27)))
-        self.assertEqual(self.client.post(reverse('requests:edit', args=[self.project.pk, first.pk]) + '?modal=1',
-            self.payload(0, pending_quantity=5, reserve_quantity=2)).json(), {'ok': True})
+        self.assertEqual(self.client.post(reverse('requests:reserve', args=[self.project.pk, first.pk]) + '?modal=1',
+            self.payload(0, reserve_quantity=2)).json(), {'ok': True})
         first.refresh_from_db()
         second.refresh_from_db()
         self.assertEqual((first.purchase_quantity, second.purchase_quantity), (3, 5))
-        self.assertEqual(self.client.post(reverse('requests:edit', args=[self.other.pk, second.pk]) + '?modal=1',
-            self.payload(0, pending_quantity=5, reserve_quantity=2)).json(), {'ok': True})
+        self.assertEqual(self.client.post(reverse('requests:reserve', args=[self.other.pk, second.pk]) + '?modal=1',
+            self.payload(0, reserve_quantity=2)).json(), {'ok': True})
         second.refresh_from_db()
         self.assertEqual(second.purchase_quantity, 3)
 
@@ -108,11 +108,11 @@ class UnifiedNavigationTests(TestCase):
         receive_common_stock(self.item, self.payload(5, occurred_on=date(2026, 11, 27)))
         request = create_request(self.project, self.item, self.payload(5))
         url = reverse('requests:edit', args=[self.project.pk, request.pk]) + '?modal=1'
-        response = self.client.post(url, self.payload(0, pending_quantity=3, reserve_quantity=0))
+        response = self.client.post(url, self.payload(0, total_quantity=3))
         self.assertContains(response, 'Escribe el motivo')
         request.refresh_from_db()
         self.assertEqual(request.cancelled_quantity, 0)
-        response = self.client.post(url, self.payload(0, pending_quantity=3, reserve_quantity=0,
+        response = self.client.post(url, self.payload(0, total_quantity=3,
             reason='Ya no se necesitan'))
         self.assertEqual(response.json(), {'ok': True})
         request.refresh_from_db()

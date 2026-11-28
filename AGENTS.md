@@ -118,10 +118,11 @@ Estas convenciones se establecen en la solicitud actual, no en acuerdos históri
   entrega, edición y consulta del historial usan modales CoreUI. El endpoint de
   tabla conserva búsqueda, orden y página al actualizar. La URL de detalle antigua
   redirige al inventario del proyecto.
-- La recepción de factura solo crea stock común. El usuario elige manualmente la
-  solicitud y las unidades que reservará mediante Editar solicitud; el pago y la
-  recepción nunca registran una entrega a un trabajador. La revisión integral del
-  flujo de compra sigue pendiente.
+- UI-16 sustituye la reserva manual posterior a una factura vinculada: cada
+  distribución identifica opcionalmente una solicitud y cantidad; al recibir se
+  ingresa stock común una vez y se reserva para esas solicitudes. Las cantidades
+  sin vínculo quedan libres. Pagar y recibir nunca registran entrega a un trabajador.
+  Las distribuciones históricas no adquieren vínculos ni reservas inventadas.
 - Información de elemento, proyecto, proveedor y factura usa el panel y el menú ⋮
   compartidos. Factura y proveedor usan pestañas CoreUI; DataTables se ajusta al
   hacerse visible sin reinicializarse.

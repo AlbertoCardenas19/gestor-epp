@@ -9,6 +9,7 @@
 <div class="form-shell">
   <div class="form-page-heading"><h1>{% if invoice %}Corregir factura{% else %}Registrar factura{% endif %}</h1>
   <p>{% if invoice %}La corrección requiere motivo y conserva el historial de valores anteriores.{% else %}Registra los datos generales; después podrás agregar elementos y servicios desde la ficha.{% endif %}</p></div>
+  {% if request_record %}<p>Compra para {{ request_record.project }} · {{ request_record.item }} · solicitud {{ request_record.pk }}. Las líneas se completan después de guardar la cabecera.</p>{% endif %}
   <form method="post" class="card card-body p-4 p-md-5" novalidate>
     {% csrf_token %}
     {% if form.non_field_errors %}<div class="text-danger small" role="alert">{{ form.non_field_errors }}</div>{% endif %}

@@ -7,6 +7,7 @@ from django.views.generic import CreateView, DetailView, ListView, TemplateView,
 from django.template.loader import render_to_string
 
 from inventory.models import StockRecord
+from purchases.models import Allocation, Invoice
 
 from .forms import ProjectForm
 from .models import Project
@@ -124,3 +125,31 @@ class DeliveryDataView(DeliveryQuerysetMixin, DataTableView):
                 'action_label': record.worker_full_name, 'detail_url': record.get_absolute_url(), 'detail_label': 'Ver historial',
             }),
         }
+
+
+class ProjectPurchasesView(DetailView):
+    model = Project
+    context_object_name = 'project'
+    template_name = 'projects/purchases.html'
+
+
+class ProjectPurchasesDataView(DataTableView):
+    order_columns = ('line__invoice__number', 'line__invoice__supplier__name', 'line__item__name',
+                     'quantity', 'line__unit_price', None, None, None)
+    search_fields = ('line__invoice__number', 'line__invoice__supplier__name', 'line__item__name')
+    default_order = ('-line__invoice__issued_on', '-pk')
+
+    def get_queryset(self):
+        get_object_or_404(Project, pk=self.kwargs['pk'])
+        return Allocation.objects.filter(project_id=self.kwargs['pk']).select_related(
+            'line__invoice__supplier', 'line__item', 'stock_request')
+
+    def serialize_record(self, allocation):
+        invoice = allocation.line.invoice
+        return {'invoice': invoice.number, 'invoice_url': invoice.get_absolute_url(),
+                'supplier': invoice.supplier.name, 'item': allocation.line.item.name,
+                'quantity': str(allocation.quantity), 'price': str(allocation.line.unit_price),
+                'net': str(allocation.quantity * allocation.line.unit_price),
+                'payment': invoice.get_payment_status_display(),
+                'receipt': 'Anulada' if invoice.cancelled_at else ('Recibida' if invoice.received_at else 'Por recibir'),
+                'request': str(allocation.stock_request_id or 'Sin vínculo histórico')}

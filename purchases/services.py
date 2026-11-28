@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from inventory.availability import ensure_available, lock_items
 from inventory.common import receive_common_stock
-from inventory.models import StockRecord
+from inventory.models import StockRecord, StockRequest, StockRequestEvent
 from inventory.services import _create_record
 
 from .models import Allocation, Invoice, InvoiceEvent, InvoiceLine, ReferencePrice, Supplier
@@ -38,7 +38,7 @@ def validate_lines(lines):
             raise ValidationError('Los servicios no se distribuyen entre proyectos.')
         if line['quantity'] <= 0 or line['quantity'] > MAX_QUANTITY or line['unit_price'] < 0 or line['unit_price'] > MAX_QUANTITY:
             raise ValidationError('Cantidad o precio fuera de rango.')
-        if any(quantity <= 0 for _, quantity in allocations) or sum(q for _, q in allocations) > line['quantity']:
+        if any(entry[1] <= 0 for entry in allocations) or sum(entry[1] for entry in allocations) > line['quantity']:
             raise ValidationError('La distribución por proyecto supera la cantidad de la línea o contiene cantidades inválidas.')
 
 
@@ -51,13 +51,14 @@ def save_lines(invoice, lines):
                            quantity=entry['quantity'], unit_price=entry['unit_price'])
         line.full_clean()
         line.save()
-        distribution = Counter()
-        for project, quantity in entry['allocations']:
-            distribution[project.pk] += quantity
-        Allocation.objects.bulk_create([
-            Allocation(line=line, project_id=project_id, quantity=quantity)
-            for project_id, quantity in distribution.items()
-        ])
+        allocations = []
+        for assignment in entry['allocations']:
+            project, quantity = assignment[:2]
+            request = assignment[2] if len(assignment) > 2 else None
+            if request and (request.project_id != project.pk or request.item_id != item.pk):
+                raise ValidationError('La solicitud debe corresponder al proyecto y elemento de la línea.')
+            allocations.append(Allocation(line=line, project=project, stock_request=request, quantity=quantity))
+        Allocation.objects.bulk_create(allocations)
 
 
 def snapshot(invoice):
@@ -70,11 +71,67 @@ def snapshot(invoice):
     values['lines'] = [
         {'item_id': line.item_id, 'item': str(line.item) if line.item_id else None,
          'description': line.description, 'quantity': line.quantity, 'unit_price': line.unit_price,
-         'allocations': [{'project_id': row.project_id, 'project': str(row.project), 'quantity': row.quantity}
+         'allocations': [{'project_id': row.project_id, 'project': str(row.project), 'quantity': row.quantity,
+                          'request_id': row.stock_request_id, 'reserved_quantity': row.reserved_quantity}
                          for row in line.allocations.all()]}
         for line in invoice.lines.select_related('item').prefetch_related('allocations__project')
     ]
     return values
+
+
+def linked_pending_quantity(request_id, *, exclude_invoice=None):
+    rows = Allocation.objects.filter(stock_request_id=request_id, line__invoice__cancelled_at__isnull=True,
+                                     line__invoice__received_at__isnull=True)
+    if exclude_invoice:
+        rows = rows.exclude(line__invoice_id=exclude_invoice)
+    return sum(rows.values_list('quantity', flat=True))
+
+
+def validate_purchase_links(invoice):
+    linked = invoice.lines.filter(allocations__stock_request__isnull=False).values_list(
+        'allocations__stock_request_id', flat=True).distinct()
+    for request in StockRequest.objects.select_for_update().filter(pk__in=linked).order_by('pk'):
+        if linked_pending_quantity(request.pk) > request.purchase_quantity:
+            raise ValidationError(f'La compra vinculada supera lo que falta cubrir en la solicitud {request.pk}. '
+                                  'Corrige la distribución antes de continuar.')
+
+
+def release_invoice_reservations(invoice):
+    lock_items(*invoice.lines.filter(item__isnull=False).values_list('item_id', flat=True))
+    for allocation in Allocation.objects.filter(line__invoice=invoice, reserved_quantity__gt=0).order_by('pk'):
+        request = StockRequest.objects.select_for_update().get(pk=allocation.stock_request_id)
+        if request.allocated_quantity - allocation.reserved_quantity < request.delivered_quantity:
+            raise ValidationError('La compra ya respalda entregas. Corrige estas antes de anular o reducir la factura.')
+        before = {'allocated': request.allocated_quantity, 'cancelled': request.cancelled_quantity}
+        request.allocated_quantity -= allocation.reserved_quantity
+        request.full_clean()
+        request.save(update_fields=['allocated_quantity'])
+        StockRequestEvent.objects.create(request=request, action='purchase_release', before=before,
+            after={'allocated': request.allocated_quantity, 'cancelled': request.cancelled_quantity},
+            payload={'invoice_id': invoice.pk, 'allocation_id': allocation.pk})
+        allocation.reserved_quantity = 0
+        allocation.save(update_fields=['reserved_quantity'])
+
+
+def reserve_invoice_allocations(invoice):
+    lock_items(*invoice.lines.filter(item__isnull=False).values_list('item_id', flat=True))
+    for allocation in Allocation.objects.filter(line__invoice=invoice, stock_request__isnull=False).select_related(
+            'line').order_by('pk'):
+        request = StockRequest.objects.select_for_update().get(pk=allocation.stock_request_id)
+        if request.project_id != allocation.project_id or request.item_id != allocation.line.item_id:
+            raise ValidationError('La solicitud vinculada ya no corresponde al proyecto y elemento comprados.')
+        if allocation.quantity > request.purchase_quantity:
+            raise ValidationError(f'La solicitud {request.pk} ya no admite las unidades compradas. '
+                                  'Corrige la distribución antes de recibir.')
+        before = {'allocated': request.allocated_quantity, 'cancelled': request.cancelled_quantity}
+        request.allocated_quantity += allocation.quantity
+        request.full_clean()
+        request.save(update_fields=['allocated_quantity'])
+        allocation.reserved_quantity = allocation.quantity
+        allocation.save(update_fields=['reserved_quantity'])
+        StockRequestEvent.objects.create(request=request, action='purchase_reserve', before=before,
+            after={'allocated': request.allocated_quantity, 'cancelled': request.cancelled_quantity},
+            payload={'invoice_id': invoice.pk, 'allocation_id': allocation.pk})
 
 
 def quantities(invoice):
@@ -84,6 +141,22 @@ def quantities(invoice):
     if any(total > MAX_QUANTITY for total in totals.values()):
         raise ValidationError('La cantidad total de un elemento excede el máximo permitido.')
     return totals
+
+
+def same_lines(invoice, entries):
+    previous = list(invoice.lines.prefetch_related('allocations').order_by('pk'))
+    if len(previous) != len(entries):
+        return False
+    for line, entry in zip(previous, entries):
+        if entry.get('new_item') is not None or (line.item_id, line.description, line.quantity, line.unit_price) != (
+                entry['item'].pk if entry['item'] else None, entry.get('description', ''), entry['quantity'], entry['unit_price']):
+            return False
+        old = sorted((row.project_id, row.quantity, row.stock_request_id or 0) for row in line.allocations.all())
+        new = sorted((part[0].pk, part[1], part[2].pk if len(part) > 2 and part[2] else 0)
+                     for part in entry['allocations'])
+        if old != new:
+            return False
+    return True
 
 
 def reconcile_receipts(invoice, desired, reason=''):
@@ -162,13 +235,22 @@ def save_invoice(data, lines=None, *, invoice_id=None, reason='', revision=None)
     # Serialize supplier/number validation with other invoice writes for this supplier.
     Supplier.objects.select_for_update().get(pk=data['supplier'].pk)
     save_header(invoice, data)
-    if invoice_id is not None and lines is not None:
+    replace_lines = lines is not None and (invoice_id is None or not same_lines(invoice, lines))
+    had_linked_reservation = (invoice.received_at is not None and
+        Allocation.objects.filter(line__invoice=invoice, reserved_quantity__gt=0).exists())
+    if invoice_id is not None and replace_lines:
+        if invoice.received_at:
+            release_invoice_reservations(invoice)
         invoice.lines.all().delete()
-    if lines is not None:
+    if replace_lines:
         save_lines(invoice, lines)
         recalculate(invoice)
         if invoice.received_at:
             reconcile_receipts(invoice, quantities(invoice), reason)
+            if had_linked_reservation:
+                reserve_invoice_allocations(invoice)
+        else:
+            validate_purchase_links(invoice)
     return invoice
 
 
@@ -184,6 +266,7 @@ def save_invoice_lines(invoice_id, lines, revision):
     invoice.lines.all().delete()
     save_lines(invoice, lines)
     recalculate(invoice)
+    validate_purchase_links(invoice)
     invoice.revision += 1
     invoice.save(update_fields=['revision'])
     return invoice
@@ -203,6 +286,8 @@ def receive_invoice(invoice_id, revision=None):
         raise ValidationError('La factura debe tener al menos una línea de elemento para recibirse.')
     invoice.received_at = timezone.now()
     reconcile_receipts(invoice, desired)
+    reserve_invoice_allocations(invoice)
+    ensure_available(*desired)
     invoice.revision += 1
     invoice.save(update_fields=['received_at', 'revision'])
     return invoice
@@ -220,6 +305,7 @@ def cancel_invoice(invoice_id, reason, revision):
     InvoiceEvent.objects.create(invoice=invoice, action=InvoiceEvent.Action.CANCEL,
                                 reason=reason, before=snapshot(invoice))
     if invoice.received_at:
+        release_invoice_reservations(invoice)
         reconcile_receipts(invoice, {}, reason)
     invoice.cancelled_at = timezone.now()
     invoice.revision += 1

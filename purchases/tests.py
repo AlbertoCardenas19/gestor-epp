@@ -287,6 +287,19 @@ class PurchaseTests(TestCase):
 
 
 class ConcurrentPurchaseTests(TransactionTestCase):
+    def test_simultaneous_linked_receipts_reserve_only_once(self):
+        supplier = Supplier.objects.create(name='Proveedor vinculado', rut='9-7')
+        item = Item.objects.create(name='Casco vinculado')
+        project = Project.objects.create(name='Norte')
+        request = create_request(project, item, {'quantity': 4, 'observation': '', 'submission_key': uuid4()})
+        invoice = save_invoice(header(supplier), [line(item, 4, allocations=[(project, 4, request)])])
+        self.run_twice(lambda: receive_invoice(invoice.pk, 0))
+        request.refresh_from_db()
+        self.assertEqual(request.allocated_quantity, 4)
+        self.assertEqual(request.purchase_quantity, 0)
+        self.assertEqual(invoice.movements.filter(voided_at__isnull=True).count(), 1)
+        self.assertEqual(available_quantity(item.pk), 0)
+
     def test_line_edit_and_receipt_recheck_revision_under_lock(self):
         supplier = Supplier.objects.create(name='Proveedor concurrente', rut='2-7')
         item = Item.objects.create(name='Casco concurrente')

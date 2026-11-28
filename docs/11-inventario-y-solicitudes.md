@@ -1,6 +1,6 @@
 # Inventario único y solicitudes por proyecto
 
-Estado actual: UI-15 actualiza la navegación y gestión de S23 y mantiene el stock común,
+Estado actual: UI-16 conecta compras y solicitudes sobre S23 y mantiene el stock común,
 las necesidades de compra y las entregas directas RF-04/RF-05/RF-08/RF-09.
 La recepción de facturas alimenta el stock común. [Flujo de compras y recepción](06-desarrollo.md#categorías-proveedores-y-facturas-de-compra--26-de-noviembre-de-2026).
 
@@ -29,9 +29,11 @@ La recepción de facturas alimenta el stock común. [Flujo de compras y recepci�
   Correcciones, reducciones y reintentos no modifican esas fechas de solicitud.
 - Se mantienen reducciones/cancelaciones con motivo e historial: primero se reduce
   lo que falta comprar y después se liberan reservas, sin cambiar entregas reales.
-- Las entradas no se asignan automáticamente entre proyectos. En **Editar solicitud**
-  el usuario elige la solicitud concreta y la cantidad de stock disponible que
-  reservará para cubrir su necesidad de compra. Esta decisión manual fue confirmada en UI-15.
+- Una compra puede vincular explícitamente cada cantidad distribuida con una solicitud
+  concreta. Al recibir la factura, esas cantidades se ingresan una vez al stock común
+  y se reservan para sus solicitudes; las unidades sin vínculo quedan disponibles.
+  Una entrada independiente de factura no asigna stock a solicitudes automáticamente.
+  La decisión manual de UI-15 sigue describiendo solo esas entradas independientes.
 
 ## Ejemplo obligatorio
 
@@ -47,7 +49,8 @@ las unidades a la misma solicitud pendiente; no se trata de una devolución fís
 
 Ejemplo de compra que se conserva: pedir 5 con stock 2 compromete 2 y deja 3 como
 necesidad de compra. Reducir su pendiente a 3 conserva las 2 y deja solo 1 por comprar.
-Confirmar más de las 2 comprometidas se rechaza. Tras una entrada, Editar solicitud permite reservar manualmente para esta solicitud concreta.
+Confirmar más de las 2 comprometidas se rechaza. Una factura vinculada a la solicitud
+por las 3 restantes las identifica como compradas por recibir; su recepción las reserva.
 
 ## Navegación y consulta
 
@@ -85,15 +88,17 @@ los proyectos y de empresa. No se copian saldos ni se fabrica historial.
 `StockRequest` guarda proyecto, elemento, cantidad original, fecha y observación;
 `allocated_quantity` incluye lo reservado y lo realmente entregado; lo cancelado
 se registra aparte. Las entregas reales enlazan la solicitud mediante FK opcional.
-`StockRequestEvent` guarda creación, ampliación de reserva y reducción, con antes,
-después, fecha y motivo en las reducciones. Las entregas y sus rectificaciones
+`StockRequestEvent` guarda creación, cambios de cantidad, reservas y liberaciones
+por compra, con antes, después, fecha y motivo en las reducciones. Las entregas y sus rectificaciones
 conservan además su propio historial original/reemplazo/anulación.
 
 Fórmulas internas por solicitud:
 
 - Entregado real = suma de sus entregas vigentes.
 - Reservado pendiente = asignado − entregado real.
-- Necesidad de compra = solicitado original − cancelado − asignado.
+- Necesidad de compra interna = solicitado original − cancelado − asignado.
+- Falta comprar en la tabla = necesidad interna − compras vigentes vinculadas pendientes de recepción.
+- Comprado por recibir = compras vigentes vinculadas pendientes de recepción.
 - Pendiente = reservado pendiente + necesidad de compra.
 
 En Inventario: Stock = físico − reservas pendientes; Entregados = entregas
@@ -119,6 +124,9 @@ Aplicar `inventory/0004_stockrequestevent_stockrequest_and_more` con `migrate`.
 Crea solicitudes/eventos, agrega la FK nullable y restricciones. No actualiza ni
 elimina filas previas ni cambia sus cantidades; las entregas anteriores mantienen
 FK nula. La migración 0003 anterior permite posiciones comunes de empresa.
+UI-16 añade `purchases/0003` para enlazar distribuciones futuras a solicitudes
+sin completar vínculos históricos y `inventory/0006` para nombrar los nuevos
+eventos. No vuelve a recibir facturas ni modifica cantidades antiguas.
 
 El sidebar muestra Inventario y Categorías. La ficha única de elemento es
 `stock:item`; las rutas antiguas de consulta redirigen a su pestaña Historial.

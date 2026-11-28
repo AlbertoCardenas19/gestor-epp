@@ -1,7 +1,7 @@
 """Project requests, partial reservation and actual deliveries; atomic and idempotent."""
-import uuid
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Sum
 from django.utils import timezone
 
 from .availability import available_quantity, ensure_available, lock_items
@@ -42,13 +42,15 @@ def create_request(project, item, data):
 
 @transaction.atomic
 def reserve_more(request, data):
+    from purchases.services import linked_pending_quantity
     lock_items(request.item_id)
     request = StockRequest.objects.select_for_update().get(pk=request.pk)
-    payload = data.get('edit_payload', {})
+    payload = data.get('edit_payload', {'reserve_quantity': data.get('reserve_quantity')})
     if _repeat_event(request, 'reserved', data, payload):
         return request
-    maximum = min(request.purchase_quantity, max(0, available_quantity(request.item_id)))
-    amount = data.get('reserve_quantity', maximum)
+    maximum = min(max(0, request.purchase_quantity - linked_pending_quantity(request.pk)),
+                  max(0, available_quantity(request.item_id)))
+    amount = data.get('reserve_quantity') or maximum
     if amount > maximum:
         raise ValidationError({'reserve_quantity': 'La cantidad supera el stock disponible o la necesidad de compra de esta solicitud.'})
     if amount <= 0:
@@ -65,6 +67,8 @@ def reserve_more(request, data):
 
 @transaction.atomic
 def reduce_request(request, data):
+    from purchases.models import Allocation
+    from purchases.services import linked_pending_quantity
     lock_items(request.item_id)
     request = StockRequest.objects.select_for_update().get(pk=request.pk)
     target = data['pending_quantity']
@@ -81,6 +85,12 @@ def reduce_request(request, data):
     request.cancelled_quantity = request.quantity - delivered - target
     # User rule: preserve reservations; reduce the uncovered purchase need first.
     request.allocated_quantity = delivered + min(request.reserved_quantity, target)
+    if linked_pending_quantity(request.pk) > request.purchase_quantity:
+        raise ValidationError('Hay compras pendientes vinculadas. Corrige su distribución antes de reducir la solicitud.')
+    invoice_reserved = Allocation.objects.filter(stock_request=request,
+        line__invoice__cancelled_at__isnull=True).aggregate(total=Sum('reserved_quantity'))['total'] or 0
+    if request.allocated_quantity < invoice_reserved:
+        raise ValidationError('Hay compras recibidas vinculadas. Corrige su distribución antes de liberar esa reserva.')
     request.full_clean()
     request.save(update_fields=['allocated_quantity', 'cancelled_quantity'])
     StockRequestEvent.objects.create(request=request, action='reduced', before=before, after=_snapshot(request),
@@ -91,28 +101,46 @@ def reduce_request(request, data):
 
 @transaction.atomic
 def edit_request(request, data):
-    """Apply an explicit pending reduction and/or reserve common stock for this request."""
-    target = data['pending_quantity']
-    reserve_quantity = data.get('reserve_quantity', 0)
-    reserve = reserve_quantity > 0
-    payload = {'pending_quantity': target, 'reason': data.get('reason', '').strip(), 'reserve_quantity': reserve_quantity}
-    prior = StockRequestEvent.objects.filter(submission_key=data['submission_key']).first()
-    if prior:
-        if prior.request_id != request.pk or prior.action not in ('reduced', 'reserved') or prior.payload != payload:
-            raise ValidationError('Este formulario ya se utilizó con otros datos. Vuelve a abrirlo.')
+    """Change the effective total without losing delivered units or linked purchases."""
+    from purchases.models import Allocation
+    from purchases.services import linked_pending_quantity
+    lock_items(request.item_id)
+    request = StockRequest.objects.select_for_update().get(pk=request.pk)
+    target = data['total_quantity']
+    reason = data.get('reason', '').strip()
+    payload = {'total_quantity': target, 'reason': reason}
+    if _repeat_event(request, 'edited', data, payload):
         return request
-    current = request.pending_quantity
-    if target > current:
-        raise ValidationError({'pending_quantity': 'No se puede aumentar una solicitud existente; registra otra solicitud.'})
-    if target == current and not reserve:
-        raise ValidationError('Indica un cambio o selecciona la reserva de stock disponible.')
+    current = request.quantity - request.cancelled_quantity
+    delivered = request.delivered_quantity
+    if target < delivered:
+        raise ValidationError({'total_quantity': 'No puedes reducir el total por debajo de lo entregado.'})
+    if target == current:
+        raise ValidationError('Indica una cantidad diferente.')
+    if target < current and not reason:
+        raise ValidationError({'reason': 'Escribe el motivo de la reducción o cancelación.'})
+    invoice_reserved = Allocation.objects.filter(stock_request=request,
+        line__invoice__cancelled_at__isnull=True).aggregate(total=Sum('reserved_quantity'))['total'] or 0
+    reserved_floor = max(delivered, invoice_reserved)
+    new_allocated = request.allocated_quantity
     if target < current:
-        reduce_request(request, {**data, 'edit_payload': payload})
-    if reserve:
-        # The second event has a deterministic, distinct key so retries stay idempotent.
-        key = uuid.uuid5(uuid.NAMESPACE_URL, f'{data["submission_key"]}:reserve') if target < current else data['submission_key']
-        reserve_data = {**data, 'submission_key': key, 'edit_payload': payload}
-        reserve_more(request, reserve_data)
+        new_allocated = min(new_allocated, max(target, reserved_floor))
+    elif target > current:
+        new_allocated += min(target - current, max(0, available_quantity(request.item_id)))
+    if target < new_allocated:
+        raise ValidationError({'total_quantity': 'La cantidad ya está respaldada por compras recibidas. Corrige la vinculación primero.'})
+    if linked_pending_quantity(request.pk) > target - new_allocated:
+        raise ValidationError({'total_quantity': 'Hay compras pendientes vinculadas que exceden el nuevo faltante. Corrige su distribución primero.'})
+    before = {'quantity': request.quantity, **_snapshot(request)}
+    request.quantity = max(request.quantity, target)
+    request.cancelled_quantity = request.quantity - target
+    request.allocated_quantity = new_allocated
+    request.full_clean()
+    request.save(update_fields=['quantity', 'cancelled_quantity', 'allocated_quantity'])
+    StockRequestEvent.objects.create(request=request, action='edited', before=before,
+        after={'quantity': request.quantity, **_snapshot(request)}, reason=reason,
+        payload=payload, submission_key=data['submission_key'])
+    ensure_available(request.item_id)
     return request
 
 

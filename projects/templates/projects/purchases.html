@@ -1,0 +1,16 @@
+{% extends 'projects/base.html' %}
+{% block title %}Compras · {{ project.name }}{% endblock %}
+{% block extra_styles %}{% include 'projects/datatables_styles.html' %}{% endblock %}
+{% block extra_scripts %}{% include 'projects/datatables_scripts.html' %}{% endblock %}
+{% block content %}
+<h1 class="text-break mb-4">{{ project.name }}</h1>
+{% include 'projects/project_tabs.html' with active_tab='purchases' %}
+<h2 class="h4 mb-4">Compras del proyecto</h2>
+<section data-datatable-panel>
+<p class="small text-danger" role="alert" data-datatable-error hidden></p>
+<div class="card datatable-shell"><div class="card-body">
+<table class="table mb-0 align-middle" style="width:100%" data-datatable data-search-placeholder="Factura, proveedor, elemento" data-source="{% url 'projects:purchases-data' project.pk %}">
+<caption class="visually-hidden">Compras de {{ project.name }}</caption>
+<thead><tr><th data-column="invoice" data-link="invoice_url" scope="col">Factura</th><th data-column="supplier" scope="col">Proveedor</th><th data-column="item" scope="col">Elemento</th><th data-column="quantity" scope="col">Cantidad</th><th data-column="price" scope="col">Precio unitario neto</th><th data-column="net" data-orderable="false" scope="col">Importe neto</th><th data-column="payment" data-format="status" data-orderable="false" scope="col">Pago</th><th data-column="receipt" data-format="status" data-orderable="false" scope="col">Recepción</th></tr></thead><tbody></tbody>
+</table></div></div></section>
+{% endblock %}

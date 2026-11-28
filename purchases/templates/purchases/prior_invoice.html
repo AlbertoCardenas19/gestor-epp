@@ -13,6 +13,6 @@
 </dl>
 <ul class="mb-0">
   {% for line in prior.lines %}<li>{{ line.item|default:line.description }} · {{ line.quantity }} unidades · {{ line.unit_price }} CLP por unidad sin IVA
-    {% if line.allocations %}<ul>{% for allocation in line.allocations %}<li>{{ allocation.project }} · {{ allocation.quantity }}</li>{% endfor %}</ul>{% endif %}
+    {% if line.allocations %}<ul>{% for allocation in line.allocations %}<li>{{ allocation.project }} · {{ allocation.quantity }}{% if allocation.request_id %} · solicitud {{ allocation.request_id }}{% endif %}</li>{% endfor %}</ul>{% endif %}
   </li>{% endfor %}
 </ul>
